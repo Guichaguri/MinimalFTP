@@ -47,13 +47,13 @@ MinimalFTP is published on [Maven Central](https://central.sonatype.com/artifact
 <dependency>
   <groupId>com.guichaguri</groupId>
   <artifactId>minimalftp</artifactId>
-  <version>1.0.7</version>
+  <version>1.0.8</version>
 </dependency>
 ```
 
 #### Gradle
 ```groovy
-implementation 'com.guichaguri:minimalftp:1.0.7'
+implementation 'com.guichaguri:minimalftp:1.0.8'
 ```
 
 ### API
