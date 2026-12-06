@@ -102,3 +102,11 @@ server.setPassiveModeEnabled(false);
 ```
 
 Keeping only the active mode enabled is not recommended, as it can cause connectivity problems due to the user having firewall issues.
+
+In active mode, the server only connects back to the address the client is connected from, and never to ports below 1024.
+This prevents [FTP bounce attacks](https://www.rfc-editor.org/rfc/rfc2577), but clients behind a NAT that announce their private address will be rejected and should use passive mode instead.
+If you need server-to-server transfers (FXP) and trust every user, you can allow other addresses:
+```java
+// Allows active mode connections to addresses other than the client's (not recommended)
+server.setActiveBounceAllowed(true);
+```

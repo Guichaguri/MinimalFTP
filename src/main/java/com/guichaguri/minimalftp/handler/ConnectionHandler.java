@@ -27,6 +27,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
@@ -45,7 +46,7 @@ public class ConnectionHandler {
 
     private boolean passive = false;
     private ServerSocket passiveServer = null;
-    private String activeHost = null;
+    private InetAddress activeAddress = null;
     private int activePort = 0;
 
     private boolean ascii = true;
@@ -77,11 +78,11 @@ public class ConnectionHandler {
             return passiveServer.accept();
         } else if(secureData) {
             SSLSocketFactory factory = con.getServer().getSSLContext().getSocketFactory();
-            SSLSocket socket = (SSLSocket)factory.createSocket(activeHost, activePort);
+            SSLSocket socket = (SSLSocket)factory.createSocket(activeAddress, activePort);
             socket.setUseClientMode(false);
             return socket;
         } else {
-            return new Socket(activeHost, activePort);
+            return new Socket(activeAddress, activePort);
         }
     }
 
@@ -319,17 +320,26 @@ public class ConnectionHandler {
     }
 
     private void port(String data) {
-        String[] args = data.split(",");
+        // PORT h1,h2,h3,h4,p1,p2
+        String[] args = data.split(",", -1);
+        InetAddress address;
+        int port;
 
-        activeHost = args[0] + "." + args[1] + "." + args[2] + "." + args[3];
-        activePort = Integer.parseInt(args[4]) * 256 + Integer.parseInt(args[5]);
-        passive = false;
+        try {
+            if(args.length != 6) throw new IllegalArgumentException();
 
-        if(passiveServer != null) {
-            Utils.closeQuietly(passiveServer);
-            passiveServer = null;
+            byte[] addr = new byte[4];
+            for(int i = 0; i < 4; i++) {
+                addr[i] = (byte)Utils.parseUnsignedByte(args[i]);
+            }
+            address = InetAddress.getByAddress(addr);
+            port = Utils.parseUnsignedByte(args[4]) * 256 + Utils.parseUnsignedByte(args[5]);
+        } catch(IllegalArgumentException | UnknownHostException ex) {
+            con.sendResponse(501, "Syntax error in parameters");
+            return;
         }
-        con.sendResponse(200, "Enabled Active Mode");
+
+        setActiveAddress(address, port);
     }
 
     private void stat() throws IOException {
@@ -422,32 +432,40 @@ public class ConnectionHandler {
     }
 
     private void lprt(String data) { // Obsolete Command
-        String[] args = data.split(",");
+        // LPRT af,hal,h1,...,hn,pal,p1,...,pn
+        String[] args = data.split(",", -1);
+        InetAddress address;
+        int port;
 
-        int hostLength = Integer.parseInt(args[1]);
-        int portLength = Integer.parseInt(args[hostLength + 2]);
+        try {
+            if(args.length < 2) throw new IllegalArgumentException();
 
-        String host = "";
-        for(int i = 0; i < hostLength; i++) {
-            host += "." + args[i + 2];
+            int family = Utils.parseUnsignedByte(args[0]);
+            int hostLength = Utils.parseUnsignedByte(args[1]);
+
+            if(!(family == 4 && hostLength == 4) && !(family == 6 && hostLength == 16)) {
+                con.sendResponse(521, "Supported address families are (4,6)");
+                return;
+            }
+            if(args.length < hostLength + 3) throw new IllegalArgumentException();
+
+            int portLength = Utils.parseUnsignedByte(args[hostLength + 2]);
+            if(portLength != 2 || args.length != hostLength + 3 + portLength) {
+                throw new IllegalArgumentException();
+            }
+
+            byte[] addr = new byte[hostLength];
+            for(int i = 0; i < hostLength; i++) {
+                addr[i] = (byte)Utils.parseUnsignedByte(args[i + 2]);
+            }
+            address = InetAddress.getByAddress(addr);
+            port = Utils.parseUnsignedByte(args[hostLength + 3]) * 256 + Utils.parseUnsignedByte(args[hostLength + 4]);
+        } catch(IllegalArgumentException | UnknownHostException ex) {
+            con.sendResponse(501, "Syntax error in parameters");
+            return;
         }
-        activeHost = host.substring(1);
 
-        int port = 0;
-        for(int i = 0; i < portLength; i++) {
-            int num = Integer.parseInt(args[i + hostLength + 3]);
-            int pos = (portLength - i - 1) * 8;
-            port |= num << pos;
-        }
-        activePort = port;
-
-        passive = false;
-
-        if(passiveServer != null) {
-            Utils.closeQuietly(passiveServer);
-            passiveServer = null;
-        }
-        con.sendResponse(200, "Enabled Active Mode");
+        setActiveAddress(address, port);
     }
 
     private void epsv() throws IOException {
@@ -459,18 +477,64 @@ public class ConnectionHandler {
     }
 
     private void eprt(String data) {
-        char delimiter = data.charAt(0);
-        String[] args = data.split(String.format("\\%s", delimiter));
+        // EPRT <d><protocol><d><address><d><port><d>
+        InetAddress address;
+        int port;
 
-        activeHost = args[2];
-        activePort = Integer.parseInt(args[3]);
+        try {
+            if(data.length() < 2) throw new IllegalArgumentException();
+
+            char delimiter = data.charAt(0);
+            if(delimiter < 33 || delimiter > 126 || data.charAt(data.length() - 1) != delimiter) {
+                throw new IllegalArgumentException();
+            }
+
+            String[] args = data.substring(1, data.length() - 1).split(Pattern.quote(String.valueOf(delimiter)), -1);
+            if(args.length != 3) throw new IllegalArgumentException();
+
+            if(args[0].equals("1")) {
+                address = Utils.parseIPv4(args[1]);
+            } else if(args[0].equals("2")) {
+                address = Utils.parseIPv6(args[1]);
+            } else {
+                con.sendResponse(522, "Network protocol not supported, use (1,2)");
+                return;
+            }
+
+            port = Integer.parseInt(args[2]);
+        } catch(IllegalArgumentException ex) {
+            con.sendResponse(501, "Syntax error in parameters");
+            return;
+        }
+
+        setActiveAddress(address, port);
+    }
+
+    /**
+     * Validates and sets the data connection address for the active mode.
+     *
+     * To prevent FTP bounce attacks (RFC 2577), the address must match the client's address
+     * (unless explicitly allowed by the server) and privileged ports are never accepted.
+     */
+    private void setActiveAddress(InetAddress address, int port) {
+        if(port < 1024 || port > 65535) {
+            con.sendResponse(504, "Port not allowed");
+            return;
+        }
+
+        if(!con.getServer().getActiveBounceAllowed() && !Utils.isSameAddress(address, con.getAddress())) {
+            con.sendResponse(504, "The address must match the control connection address");
+            return;
+        }
+
+        activeAddress = address;
+        activePort = port;
         passive = false;
 
         if(passiveServer != null) {
             Utils.closeQuietly(passiveServer);
             passiveServer = null;
         }
-
         con.sendResponse(200, "Enabled Active Mode");
     }
 

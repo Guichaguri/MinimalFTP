@@ -44,6 +44,7 @@ public class FTPServer implements Closeable {
     protected SSLContext ssl = null;
     protected boolean explicitSecurity = true;
     protected boolean passiveModeEnabled = true;
+    protected boolean activeBounceAllowed = false;
 
     protected ServerSocket socket = null;
     protected ServerThread serverThread = null;
@@ -166,6 +167,31 @@ public class FTPServer implements Closeable {
      */
     public void setPassiveModeEnabled(boolean available) {
         this.passiveModeEnabled = available;
+    }
+
+    /**
+     * Gets whether active mode data connections may target an address other than the client's.
+     *
+     * @return {@code true} if any address is accepted, {@code false} if only the client's address is accepted
+     */
+    public boolean getActiveBounceAllowed() {
+        return activeBounceAllowed;
+    }
+
+    /**
+     * Sets whether active mode data connections (PORT, EPRT and LPRT) may target an address
+     * other than the one the client is connected from.
+     *
+     * This is disabled by default, as allowing it makes the server vulnerable to FTP bounce attacks
+     * (RFC 2577), letting clients use it as a proxy to reach other hosts.
+     * Only enable it if you need server-to-server transfers (FXP) and trust every user.
+     *
+     * Ports below 1024 are always rejected, regardless of this option.
+     *
+     * @param allowed {@code true} to accept any address, {@code false} to only accept the client's address
+     */
+    public void setActiveBounceAllowed(boolean allowed) {
+        this.activeBounceAllowed = allowed;
     }
 
     /**

@@ -24,6 +24,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.UnknownHostException;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -218,6 +219,90 @@ public class Utils {
         try {
             closeable.close();
         } catch(IOException e) {}
+    }
+
+    /**
+     * Checks whether two addresses are the same, treating IPv4-mapped IPv6 addresses
+     * ({@code ::ffff:a.b.c.d}) as their IPv4 equivalent.
+     *
+     * @param a The first address
+     * @param b The second address
+     * @return {@code true} if both addresses are non-null and equal
+     */
+    public static boolean isSameAddress(InetAddress a, InetAddress b) {
+        if(a == null || b == null) return false;
+        try {
+            // Normalizes IPv4-mapped IPv6 addresses into IPv4 addresses
+            a = InetAddress.getByAddress(a.getAddress());
+            b = InetAddress.getByAddress(b.getAddress());
+        } catch(UnknownHostException ex) {
+            return false;
+        }
+        return a.equals(b);
+    }
+
+    /**
+     * Parses a decimal number between 0 and 255, as used in FTP address arguments.
+     *
+     * @param value The number, with up to 3 digits and no sign
+     * @return The parsed number
+     * @throws IllegalArgumentException If the value is not a number between 0 and 255
+     */
+    public static int parseUnsignedByte(String value) {
+        value = value.trim();
+        if(value.isEmpty() || value.length() > 3) throw new IllegalArgumentException("Invalid number: " + value);
+        for(int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if(c < '0' || c > '9') throw new IllegalArgumentException("Invalid number: " + value);
+        }
+
+        int num = Integer.parseInt(value);
+        if(num > 255) throw new IllegalArgumentException("Number out of range: " + value);
+        return num;
+    }
+
+    /**
+     * Parses a dotted-decimal IPv4 address literal ({@code a.b.c.d}) without any DNS lookup.
+     *
+     * @param host The IPv4 address
+     * @return The parsed address
+     * @throws IllegalArgumentException If the value is not a valid IPv4 literal
+     */
+    public static InetAddress parseIPv4(String host) {
+        String[] parts = host.split("\\.", -1);
+        if(parts.length != 4) throw new IllegalArgumentException("Invalid IPv4 address: " + host);
+
+        byte[] addr = new byte[4];
+        for(int i = 0; i < 4; i++) {
+            addr[i] = (byte)parseUnsignedByte(parts[i]);
+        }
+
+        try {
+            return InetAddress.getByAddress(addr);
+        } catch(UnknownHostException ex) {
+            throw new IllegalArgumentException("Invalid IPv4 address: " + host, ex);
+        }
+    }
+
+    /**
+     * Parses an IPv6 address literal without any DNS lookup.
+     * Zone indexes ({@code %eth0}) and brackets are not accepted.
+     *
+     * @param host The IPv6 address
+     * @return The parsed address
+     * @throws IllegalArgumentException If the value is not a valid IPv6 literal
+     */
+    public static InetAddress parseIPv6(String host) {
+        if(host.indexOf(':') == -1 || !host.matches("[0-9a-fA-F:.]+")) {
+            throw new IllegalArgumentException("Invalid IPv6 address: " + host);
+        }
+
+        try {
+            // The brackets force Java to parse it as a literal instead of resolving it
+            return InetAddress.getByName("[" + host + "]");
+        } catch(UnknownHostException ex) {
+            throw new IllegalArgumentException("Invalid IPv6 address: " + host, ex);
+        }
     }
 
 }
